@@ -1,76 +1,103 @@
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import List, Tuple
 
-import chess
 import pygame
 
-from bot import Bot
+FONT_SCALE: int = 35
+DISP_SCALE_X: int = 40
+DISP_SCALE_Y: int = 25
+ROW_CNT: int = 40
+COL_CNT: int = 25
+LIES: int = 1
+MY_NUM: int = 0
+WHITE: pygame.Color = pygame.Color(1, 1, 1)
 
 
-def loadsprites() -> Tuple[
-    Dict[
-        chess.Color,
-        Dict[
-            chess.PieceType,
-            pygame.Surface,
-        ],
-    ],
-    Dict[chess.Color, pygame.Surface],
-    int,
-]:
-
-    SPR_DIR = Path(".") / "sprites"
-
-    surfs: Dict[chess.Color, Dict[chess.PieceType, pygame.Surface]] = {}
-
-    for i in range(len(chess.COLOR_NAMES)):
-        col, colname = (chess.COLORS[i], chess.COLOR_NAMES[i])
-        p_dict: Dict[chess.PieceType, pygame.Surface] = {}
-
-        for name in chess.PIECE_TYPES:
-
-            p_path = SPR_DIR / (colname + "_" + chess.piece_name(name) + ".png")
-            surf = pygame.image.load(p_path).convert_alpha()
-            if surf is None:
-                raise Exception("failed to load sprite")
-            p_dict.update({name: surf})
-            pass
-        surfs.update({col: p_dict})
-
-    dark = pygame.image.load(SPR_DIR / "dark.png").convert_alpha()
-    light = pygame.image.load(SPR_DIR / "light.png").convert_alpha()
-
-    backs = {chess.BLACK: dark, chess.WHITE: light}
-    return surfs, backs, backs[chess.BLACK].size[0]
+def mk_col(val: int, guess: bool) -> pygame.Color:
+    lies = LIES + 1
+    red = 255
+    green = val * 255 // lies
+    blue = 255 if guess else 0
+    return pygame.Color(red, green, blue)
 
 
 def drawboard(
-    board: chess.Board,
-    size: int,
     display: pygame.Surface,
-    *,
-    offset: Optional[Tuple[int, int]] = None
+    font: pygame.font.Font,
+    guesses: List[int],
+    my_num: int,
 ) -> None:
-    sprites, backs, size = loadsprites()
 
-    surf = pygame.Surface((size * 8, size * 8))
-    for pos in chess.SQUARES:
-        piece = board.piece_at(pos)
-        x, y = (pos % 8, pos // 8)
+    surf = pygame.Surface((DISP_SCALE_X, DISP_SCALE_Y))
+    for y in range(COL_CNT):
+        for x in range(ROW_CNT):
+            num = y * ROW_CNT + x
+            if num >= 1000:
+                return
+            col: pygame.Color = mk_col(guesses[num], num == my_num)
+            surf.fill(col)
+            font_surf = font.render(f"{num}", False, WHITE)
+            surf.blit(font_surf)
 
-        surf.blit(backs[(x + y) % 2 == 0], (x * size, y * size))
+            display.blit(surf, (x * DISP_SCALE_X, y * DISP_SCALE_Y))
 
-        if piece is not None:
-            sprite = sprites[piece.color][piece.piece_type]
-            size_x, size_y = sprite.size
-            surf.blit(sprite, (x * size_x, y * size_y))
 
-    pygame.transform.scale(surf, display.size, display)
+def xor(a: bool, b: bool) -> bool:
+    return (not a and b) or (a and not b)
+
+
+def guess_resolver(
+    guesses: List[int],
+    guess: List[bool],
+    result: bool,
+) -> None:
+    for i in range(len(guesses)):
+        if guess[i] != result:
+            guesses[i] += 1
+
+
+def categorize(guesses: List[int]) -> Tuple[int, int]:
+    noLie: int = 0
+    yeLie: int = 0
+    for n in guesses:
+        if n == 0:
+            noLie += 1
+        elif n == 1:
+            yeLie += 1
+    return noLie, yeLie
+
+
+def mk_guess(guesses: List[int], yeTarget: int, noTarget: int) -> List[bool]:
+    ye = 0
+    no = 0
+    guessList: List[bool] = []
+    for i in range(len(guesses)):
+        if guesses[i] == 1:
+            if ye < yeTarget:
+                ye += 1
+                guessList.append(True)
+            else:
+                guessList.append(False)
+        elif guesses[i] == 0:
+            if no < noTarget:
+                no += 1
+                guessList.append(True)
+            else:
+                guessList.append(False)
+    return guessList
+
+
+def step_guesser(guesses: List[int], my_num: int) -> None:
+    ye, no = categorize(guesses)
+    yeTarget = ye // 2
+    noTarget = no // 2
+    guessList: List[bool] = mk_guess(guesses, yeTarget, noTarget)
+    guess_resolver(guesses, guessList, guessList[my_num])
 
 
 def main() -> None:
     pygame.init()
-    window_dimension = (600, 600)
+    window_dimension = (DISP_SCALE_X * ROW_CNT, DISP_SCALE_Y * COL_CNT)
     pygame.display.set_mode(
         size=window_dimension,
         flags=pygame.DOUBLEBUF,
@@ -81,32 +108,21 @@ def main() -> None:
 
     assert display is not None
 
+    font: pygame.Font = pygame.font.Font(
+        Path("font") / "virtupetpixies.ttf", FONT_SCALE
+    )
+    guesses: List[int] = [0 for _ in range(ROW_CNT * COL_CNT)]
+    num = MY_NUM
     run = True
     while run:
-        board = chess.Board()
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                run = False
 
-        drawboard(board, 600, display)
-        bot = Bot()
-        while not board.is_game_over() and run:
-
-            for event in pygame.event.get():
-                if event.type == pygame.QUIT:
-                    run = False
-            board = bot.randombot(board, 2)
-            print(board.move_stack[-1], clock.get_rawtime() / 1000)
-
-            clock.tick(60)
-            drawboard(board, 600, display)
-            pygame.display.flip()
-
-        for _ in range(600):
-            clock.tick(60)
-            if not run:
-                break
-
-            for event in pygame.event.get():
-                if event.type == pygame.QUIT:
-                    run = False
+        drawboard(display, font, guesses, num)
+        pygame.display.flip()
+        clock.tick(10)
+        step_guesser(guesses, num)
 
 
 main()
